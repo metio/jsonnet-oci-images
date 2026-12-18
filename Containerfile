@@ -35,27 +35,20 @@ FROM --platform=$BUILDPLATFORM docker.io/library/golang:latest@sha256:69a6673773
 RUN go install -a github.com/jsonnet-bundler/jsonnet-bundler/cmd/jb@latest
 
 ARG JB_PKGS
+ARG COPY_PATH
 ARG LATEST_DIR
 ARG LATEST_TARGET
 ARG JB_REF
-WORKDIR /src
-RUN /go/bin/jb init && \
-    for pkg in ${JB_PKGS}; do \
-      if [ -n "${JB_REF}" ]; then /go/bin/jb install "${pkg}@${JB_REF}"; \
-      else /go/bin/jb install "${pkg}"; fi; \
-    done
-# Synthesize the rolling "latest" alias so consumers can import a pinned version
-# OR "latest" and not care — the same trick grafonnet uses.
-RUN if [ -n "${LATEST_DIR}" ]; then \
-      mkdir -p "/src/vendor/${LATEST_DIR}" && \
-      printf "import '%s'\n" "${LATEST_TARGET}" > "/src/vendor/${LATEST_DIR}/main.libsonnet"; \
-    fi
+# hack/vendor.sh holds the whole vendor-and-stage step; the ARGs above reach it
+# as environment variables. Running it outside a container builder (hack/test.sh
+# does) reproduces the image's layer on disk.
+COPY hack/vendor.sh /usr/local/bin/joi-vendor
+RUN joi-vendor /out
 
-# Single COPY of the library's own subtree = exactly one layer (required so the
-# image works as both an image-volume mount and a Flux OCIRepository source).
+# Single COPY of the staged tree = exactly one layer (required so the image
+# works as both an image-volume mount and a Flux OCIRepository source).
 FROM scratch
-ARG COPY_PATH
-COPY --from=jb /src/vendor/${COPY_PATH} /${COPY_PATH}
+COPY --from=jb /out/ /
 # A scratch image inherits no user, so anything that did exec one of these would
 # run as root — they carry Jsonnet text and no process, but the declaration costs
 # nothing and keeps every image in the fleet answering the question the same way.

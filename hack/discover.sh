@@ -36,17 +36,6 @@ raw() { # not API-rate-limited
   [ "$rc" -eq 0 ] || { echo "FETCH FAILED (curl $rc): $url" >&2; return "$rc"; }
 }
 
-SKIP="k8s ecosystem playground jsonnet-training-course"
-repos_json="$(for p in 1 2 3 4; do api "orgs/jsonnet-libs/repos?per_page=100&page=$p"; done | jq -s 'add | map(select(.archived==false and .fork==false))')"
-emit=()
-
-# name -> upstream GitHub description, captured once so the spaces/punctuation in
-# descriptions never have to flow through the tab-separated read loop below. The
-# final assembly jq merges this onto each freshly-discovered entry by name.
-descmap="$(echo "$repos_json" | jq 'map({key:.name, value:(.description // "")}) | from_entries')"
-gdesc="$(api repos/grafana/grafonnet | jq -r '.description // ""')" || gdesc=""
-descmap="$(echo "$descmap" | jq --arg d "$gdesc" '. + {grafonnet:$d}')"
-
 classify() { # paths  ->  kind|skip
   local paths="$1" toplevel
   # Match against here-strings, never `echo "$paths" | grep -q`: under
@@ -92,6 +81,21 @@ add() { # name org repo branch kind paths
       --arg sha "$sha" --arg kind "$5" --argjson deps "$deps" \
       '{name:$name, org:$org, repo:$repo, source:$source, branch:$branch, sha:$sha, kind:$kind, directdeps:$deps}')")
 }
+
+# Everything above only defines; sourcing the script (hack/test.sh does) stops
+# here, before any network access.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
+SKIP="k8s ecosystem playground jsonnet-training-course"
+repos_json="$(for p in 1 2 3 4; do api "orgs/jsonnet-libs/repos?per_page=100&page=$p"; done | jq -s 'add | map(select(.archived==false and .fork==false))')"
+emit=()
+
+# name -> upstream GitHub description, captured once so the spaces/punctuation in
+# descriptions never have to flow through the tab-separated read loop below. The
+# final assembly jq merges this onto each freshly-discovered entry by name.
+descmap="$(echo "$repos_json" | jq 'map({key:.name, value:(.description // "")}) | from_entries')"
+gdesc="$(api repos/grafana/grafonnet | jq -r '.description // ""')" || gdesc=""
+descmap="$(echo "$descmap" | jq --arg d "$gdesc" '. + {grafonnet:$d}')"
 
 while IFS=$'\t' read -r name branch; do
   case " $SKIP " in *" $name "*) continue;; esac
