@@ -155,6 +155,7 @@ jobs:
             LATEST_DIR=${{ env.LATEST_DIR }}
             LATEST_TARGET=${{ env.LATEST_TARGET }}
             JB_REF=${{ env.JB_REF }}
+            ALIASES=${{ env.ALIASES }}
       - name: Assert exactly one layer
         env:
           LIB_NAME: ${{ matrix.lib.name }}
@@ -201,6 +202,7 @@ jobs:
             LATEST_DIR=${{ env.LATEST_DIR }}
             LATEST_TARGET=${{ env.LATEST_TARGET }}
             JB_REF=${{ env.JB_REF }}
+            ALIASES=${{ env.ALIASES }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ matrix.lib.sha }}

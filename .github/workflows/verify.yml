@@ -6,8 +6,10 @@
 # The build pipeline (libraries.yml) only runs on cron/dispatch, so without this
 # a PR carried no status at all. Kept deliberately small: lint the one generic
 # Containerfile (hadolint) and the workflows (actionlint, which also shellchecks
-# the run: blocks). Both tools come from the metio/toolchains groups the
-# .breto.edn names, so a local run and CI agree. A single all-green aggregate
+# the run: blocks), and check with hack/test.sh that imports resolving in a jb
+# vendor tree also resolve across the images. The tools come from the
+# metio/toolchains groups and packages the .breto.edn names, so a local run and
+# CI agree. A single all-green aggregate
 # is the only check to mark required in branch protection.
 name: Verify
 on:
@@ -43,9 +45,23 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: breto run ci-lint
+  test:
+    name: Cross-image imports
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: metio/ci/breto@1936f21f7eb207653b89aa02b43954c55b51f930 # 2026.12.13152523
+        with:
+          registries: github:metio/toolchains
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: hack/test.sh
   all-green:
     name: Verify
-    needs: [hadolint, lint]
+    needs: [hadolint, lint, test]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10

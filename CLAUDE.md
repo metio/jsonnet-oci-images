@@ -38,11 +38,26 @@ pipeline:
   org (+ grafonnet), filters out anything that isn't a real library (needs a
   `main.libsonnet`), classifies single-version / multi-version / grafonnet-gen,
   records each library's current upstream **HEAD SHA**, and computes the
-  transitive dependency **closure** from each `jsonnetfile.json`. Output:
-  `libraries.json` (the manifest, the single source of truth).
+  transitive dependency **closure** from each `jsonnetfile.json` and from the
+  imports of its entry files (`main.libsonnet`/`gen.libsonnet`, root or newest
+  version dir). Output: `libraries.json` (the manifest, the single source of
+  truth).
+- `hack/legacy-imports.json` — the jb legacy import names that upstream code
+  uses (`doc-util` → `github.com/jsonnet-libs/docsonnet/doc-util`). Discovery
+  maps such an import to the owning library; `build-args.sh` has the owning
+  library's image carry the legacy path at its root as well (`ALIASES`), so
+  `import 'doc-util/main.libsonnet'` resolves across mounted images as it does
+  in a jb vendor tree, where jb links `vendor/doc-util`.
 - `hack/build-args.sh` — turns one manifest entry into the `Containerfile` build
   args, enumerating version subdirectories **at the pinned SHA** so new upstream
   versions need no edit.
+- `hack/vendor.sh` — the builder stage's whole job: `jb install` at the pinned
+  ref, synthesize the `latest` alias, and stage the library's subtree plus its
+  legacy aliases under one directory that the scratch stage copies in one
+  `COPY`. It runs the same outside a container builder.
+- `hack/test.sh` — stages pinned docsonnet and cert-manager-libsonnet trees with
+  `build-args.sh` + `vendor.sh` into one root and evaluates their imports with
+  `jsonnet`; also checks discovery's import scan against a stubbed fetcher.
 - `hack/gen-readme.sh` — regenerates `LIBRARIES.md` from the manifest.
 - `.github/workflows/libraries.yml` — the **only** workflow. Runs daily: refresh
   the manifest, rebuild **only** the libraries whose SHA changed, enforce the
@@ -88,11 +103,11 @@ ghcr.io), `id-token: write` (cosign keyless).
 
 ## Validation layers
 
-There is **no separate test suite**, and the only lint is the small PR gate
-above (hadolint + actionlint via `verify.yml`); there is no
-yamllint/markdownlint/typos/reuse job. The repo is bash + `jq` + a
-generic `Containerfile`; correctness is otherwise enforced by the build itself across three
-layers, all inside the `build` job:
+The PR gate (`verify.yml`) runs hadolint, `breto run ci-lint` and
+`hack/test.sh`, which checks that imports resolving in a jb vendor tree also
+resolve across the staged image trees (`jb`, `jsonnet`, `jq` and network access
+to GitHub; `GITHUB_TOKEN` optional). Beyond that, correctness is enforced by the
+build itself across three layers, all inside the `build` job:
 
 1. **The build must succeed.** `jb init` + `jb install` of every `JB_PKGS` target
    at the pinned `JB_REF` has to resolve — a library whose `jsonnetfile.json` or
@@ -121,9 +136,10 @@ manifest has exactly one layer (see **Local builds**).
 - **Single filesystem layer per image** (CI-gated: `docker image inspect …
   RootFS.Layers` must equal 1). A Flux `OCIRepository` with no `layerSelector`
   extracts only the first layer, so a multi-layer image would silently drop
-  content. The scratch stage uses a single `COPY` of the library's **own**
-  subtree — dependencies are excluded (they ship as their own JOI images; the
-  jaas operator's importer cross-resolves them).
+  content. The scratch stage uses a single `COPY` of the tree `vendor.sh`
+  staged: the library's **own** subtree plus copies of its legacy import names
+  — dependencies are excluded (they ship as their own JOI images; the jaas
+  operator's importer cross-resolves them).
 - **Multi-arch** (`linux/amd64,arm64,arm/v7,ppc64le,riscv64,s390x` — the metio-wide
   set). The content is arch-independent Jsonnet text, so the builder stage is
   pinned `FROM --platform=$BUILDPLATFORM …` and a multi-arch build runs `jb`
@@ -152,6 +168,7 @@ manifest has exactly one layer (see **Local builds**).
 | `COPY_PATH` | the library's own subtree under `vendor/` to publish |
 | `LATEST_DIR` / `LATEST_TARGET` | optional synthesized `latest` alias dir + what it imports |
 | `JB_REF` | optional commit SHA to pin every install to (empty tracks the default branch — note upstreams vary: some default `master`, some `main`) |
+| `ALIASES` | optional space-separated `name=path` pairs from `hack/legacy-imports.json` whose path lies in this library; the image also carries each path at `/<name>` |
 
 ## Release / publish
 
@@ -188,8 +205,10 @@ importable JaaS library. The second half is automated: `helm-charts`'
 ## Local builds
 
 This repo is build-only (no Go, no `.ilo.rc` — just `Containerfile` + bash +
-`jq`). To reproduce an image locally with Podman/Docker buildx, pass the build
-args by hand (long-form image references throughout, e.g.
+`jq`). To reproduce an image's tree without a container engine, run
+`hack/vendor.sh <out-dir>` with the `hack/build-args.sh` output as environment
+variables, as `hack/test.sh` does. To build the image with Podman/Docker
+buildx, pass the build args by hand (long-form image references throughout, e.g.
 `docker.io/library/golang:latest`). To verify a multi-arch build cross-compiles
 with no emulation, build a single non-native platform (`--platform linux/arm64`)
 to an `oci-archive` and inspect that the config declares the target arch and the

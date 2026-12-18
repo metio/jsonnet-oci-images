@@ -105,6 +105,11 @@ There are no per-library files and no version numbers to maintain:
   and records each library's current upstream **HEAD SHA** in `libraries.json`.
 - **`hack/build-args.sh`** — enumerates a library's versions *at the pinned SHA*,
   so a newly published upstream version needs no edit.
+- **`hack/legacy-imports.json`** — the jb legacy import names upstream code uses,
+  such as `doc-util`. The docsonnet image carries `/doc-util` next to
+  `/github.com/jsonnet-libs/docsonnet/doc-util`, and discovery adds docsonnet to
+  the dependencies of every library that imports `doc-util/main.libsonnet`, so
+  that import resolves across mounted images as it does in a jb vendor tree.
 - **`.github/workflows/libraries.yml`** — runs daily: refreshes the manifest and
   **rebuilds only the libraries whose upstream SHA changed** (or all, on demand).
   Each build is verified to be a single layer before it is pushed and signed.

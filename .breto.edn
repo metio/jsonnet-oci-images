@@ -1,4 +1,4 @@
 ;; SPDX-FileCopyrightText: The jsonnet-oci-images Authors
 ;; SPDX-License-Identifier: 0BSD
 
-{:packages ["@containers" "@lint" "jq"]}
+{:packages ["@containers" "@lint" "go-jsonnet" "jq" "jsonnet-bundler"]}

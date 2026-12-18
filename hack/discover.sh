@@ -36,17 +36,6 @@ raw() { # not API-rate-limited
   [ "$rc" -eq 0 ] || { echo "FETCH FAILED (curl $rc): $url" >&2; return "$rc"; }
 }
 
-SKIP="k8s ecosystem playground jsonnet-training-course"
-repos_json="$(for p in 1 2 3 4; do api "orgs/jsonnet-libs/repos?per_page=100&page=$p"; done | jq -s 'add | map(select(.archived==false and .fork==false))')"
-emit=()
-
-# name -> upstream GitHub description, captured once so the spaces/punctuation in
-# descriptions never have to flow through the tab-separated read loop below. The
-# final assembly jq merges this onto each freshly-discovered entry by name.
-descmap="$(echo "$repos_json" | jq 'map({key:.name, value:(.description // "")}) | from_entries')"
-gdesc="$(api repos/grafana/grafonnet | jq -r '.description // ""')" || gdesc=""
-descmap="$(echo "$descmap" | jq --arg d "$gdesc" '. + {grafonnet:$d}')"
-
 classify() { # paths  ->  kind|skip
   local paths="$1" toplevel
   # Match against here-strings, never `echo "$paths" | grep -q`: under
@@ -72,7 +61,7 @@ classify() { # paths  ->  kind|skip
 
 # Direct dependency library names from a repo's jsonnetfile.json (root if present,
 # else the newest version subdir's). Maps each dep's git remote to its repo name.
-direct_deps() { # org repo sha paths
+jsonnetfile_deps() { # org repo sha paths
   local org="$1" repo="$2" sha="$3" paths="$4" jf
   jf="$(echo "$paths" | grep -x 'jsonnetfile.json' || true)"
   [ -n "$jf" ] || jf="$(echo "$paths" | grep -E '/jsonnetfile\.json$' | sort -V | tail -1 || true)"
@@ -81,6 +70,41 @@ direct_deps() { # org repo sha paths
     | jq -c '[.dependencies[]?.source.git.remote // empty
              | sub("\\.git$";"") | sub("^https?://github.com/";"") | split("/")[1]]
              | unique' 2>/dev/null || echo '[]'
+}
+
+LEGACY_IMPORTS="$(dirname "${BASH_SOURCE[0]}")/legacy-imports.json"
+
+# Library names a repo imports from its entry files: main.libsonnet and
+# gen.libsonnet at the root, else in the newest version subdir. The generated
+# jsonnet-libs libraries ship no jsonnetfile.json and import docsonnet by jb's
+# legacy name (import 'doc-util/main.libsonnet'), so jsonnetfile_deps alone
+# misses that dependency. A canonical import github.com/<org>/<repo>/... names
+# <repo>; a legacy name listed in hack/legacy-imports.json names the repo of the
+# path it stands for. Relative imports name nothing.
+import_deps() { # org repo sha paths
+  local org="$1" repo="$2" sha="$3" paths="$4" dir="" f
+  if ! grep -qx 'main.libsonnet' <<<"$paths"; then
+    dir="$(grep -E '^[^/]+/main\.libsonnet$' <<<"$paths" | grep -vE '^(_|\.|docs/)' \
+      | sort -V | tail -1 || true)"
+    [ -n "$dir" ] || { echo '[]'; return; }
+    dir="${dir%main.libsonnet}"
+  fi
+  for f in main.libsonnet gen.libsonnet; do
+    grep -qxF "${dir}${f}" <<<"$paths" || continue
+    raw "${org}/${repo}/${sha}/${dir}${f}" 2>/dev/null || true
+  done \
+    | { grep -oE "import(str|bin)?[[:space:]]*['\"][^'\"]+['\"]" || true; } \
+    | sed -E "s/^import(str|bin)?[[:space:]]*['\"]//; s/['\"]\$//" \
+    | jq -Rsc --slurpfile legacy "$LEGACY_IMPORTS" --arg self "$repo" '
+        [split("\n")[] | select(. != "")
+         | if startswith("github.com/") then split("/")[2]
+           else ($legacy[0][split("/")[0]] // empty | split("/")[2]) end]
+        | unique - [$self]'
+}
+
+direct_deps() { # org repo sha paths
+  jq -nc --argjson a "$(jsonnetfile_deps "$@")" --argjson b "$(import_deps "$@")" \
+    '$a + $b | unique'
 }
 
 add() { # name org repo branch kind paths
@@ -92,6 +116,21 @@ add() { # name org repo branch kind paths
       --arg sha "$sha" --arg kind "$5" --argjson deps "$deps" \
       '{name:$name, org:$org, repo:$repo, source:$source, branch:$branch, sha:$sha, kind:$kind, directdeps:$deps}')")
 }
+
+# Everything above only defines; sourcing the script (hack/test.sh does) stops
+# here, before any network access.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
+SKIP="k8s ecosystem playground jsonnet-training-course"
+repos_json="$(for p in 1 2 3 4; do api "orgs/jsonnet-libs/repos?per_page=100&page=$p"; done | jq -s 'add | map(select(.archived==false and .fork==false))')"
+emit=()
+
+# name -> upstream GitHub description, captured once so the spaces/punctuation in
+# descriptions never have to flow through the tab-separated read loop below. The
+# final assembly jq merges this onto each freshly-discovered entry by name.
+descmap="$(echo "$repos_json" | jq 'map({key:.name, value:(.description // "")}) | from_entries')"
+gdesc="$(api repos/grafana/grafonnet | jq -r '.description // ""')" || gdesc=""
+descmap="$(echo "$descmap" | jq --arg d "$gdesc" '. + {grafonnet:$d}')"
 
 while IFS=$'\t' read -r name branch; do
   case " $SKIP " in *" $name "*) continue;; esac

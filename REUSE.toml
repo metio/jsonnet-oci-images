@@ -18,3 +18,11 @@ path = "libraries.json"
 precedence = "override"
 SPDX-FileCopyrightText = "The jsonnet-oci-images Authors"
 SPDX-License-Identifier = "0BSD"
+
+# hack/legacy-imports.json maps jb legacy import names to the canonical path
+# they stand for; JSON carries no inline header.
+[[annotations]]
+path = "hack/legacy-imports.json"
+precedence = "override"
+SPDX-FileCopyrightText = "The jsonnet-oci-images Authors"
+SPDX-License-Identifier = "0BSD"
