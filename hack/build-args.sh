@@ -18,7 +18,13 @@ sha="$(jq -r .sha <<<"$entry")"
 kind="$(jq -r .kind <<<"$entry")"
 base="github.com/${org}/${repo}"
 
-api() { curl -fsSL -H "Authorization: Bearer ${GITHUB_TOKEN}" "https://api.github.com/$1"; }
+# GITHUB_TOKEN is optional: without it the public API answers at a lower rate
+# limit, which is enough for a local run.
+api() {
+  local auth=()
+  [ -z "${GITHUB_TOKEN:-}" ] || auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+  curl -fsSL "${auth[@]+"${auth[@]}"}" "https://api.github.com/$1"
+}
 # Version subdirs of $1 (a path prefix, "" = repo root) that hold a main.libsonnet.
 versions_under() {
   local prefix="$1"
@@ -28,7 +34,14 @@ versions_under() {
     | grep -vE '^(_|\.|docs$)' | sort -uV
 }
 
-# Abort if no version subdirs were found — empty would crash "${vers[-1]}" under
+# Fill the array vers with versions_under $1. A read loop rather than mapfile,
+# so the script also runs under the bash 3.2 macOS ships.
+read_versions() {
+  local v; vers=()
+  while IFS= read -r v; do vers+=("$v"); done < <(versions_under "$1")
+}
+
+# Abort if no version subdirs were found — empty would crash the newest lookup under
 # set -u, or (on a partial tree) silently pick a wrong newest for the latest
 # alias. classify() already refused a truncated tree at discovery time; this is
 # the build-time counterpart.
@@ -45,18 +58,18 @@ case "$kind" in
     echo "COPY_PATH=${base}"
     ;;
   multi)
-    mapfile -t vers < <(versions_under "")
-    require_versions "${vers[@]}"
+    read_versions ""
+    require_versions "${vers[@]+"${vers[@]}"}"
     pkgs=(); for v in "${vers[@]}"; do pkgs+=("${base}/${v}"); done
-    newest="${vers[-1]}"
+    newest="${vers[${#vers[@]}-1]}"
     echo "JB_PKGS=${pkgs[*]}"
     echo "COPY_PATH=${base}"
     echo "LATEST_DIR=${base}/latest"
     echo "LATEST_TARGET=${base}/${newest}/main.libsonnet"
     ;;
   grafonnet-gen)
-    mapfile -t vers < <(versions_under "gen/")
-    require_versions "${vers[@]}"
+    read_versions "gen/"
+    require_versions "${vers[@]+"${vers[@]}"}"
     pkgs=(); for v in "${vers[@]}"; do pkgs+=("${base}/gen/${v}"); done
     # newest grafonnet-vX by the numeric suffix
     newest="$(printf '%s\n' "${vers[@]}" | sed 's/^grafonnet-v//' | sort -V | tail -1)"
