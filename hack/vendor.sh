@@ -19,6 +19,7 @@ out="$(cd "$out" && pwd)"
 LATEST_DIR="${LATEST_DIR:-}"
 LATEST_TARGET="${LATEST_TARGET:-}"
 JB_REF="${JB_REF:-}"
+ALIASES="${ALIASES:-}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -40,3 +41,18 @@ fi
 # Only the library's own subtree: dependencies ship as their own JOI images.
 mkdir -p "${out}/$(dirname "$COPY_PATH")"
 cp -R "vendor/${COPY_PATH}" "${out}/${COPY_PATH}"
+
+# Legacy jb names (ALIASES, "name=path" pairs) get a copy of the path they stand
+# for at the root of the tree. A copy rather than a symlink, so the tree holds
+# only regular files and reads the same however a consumer extracts the layer.
+# Each path must lie inside the
+# library's own subtree: an image never carries another library's content.
+read -r -a aliases <<<"$ALIASES"
+for alias in "${aliases[@]+"${aliases[@]}"}"; do
+  name="${alias%%=*}" path="${alias#*=}"
+  case "$path/" in
+    "${COPY_PATH}/"*) ;;
+    *) echo "vendor: alias ${name} -> ${path} lies outside ${COPY_PATH}" >&2; exit 1 ;;
+  esac
+  cp -R "vendor/${path}" "${out}/${name}"
+done

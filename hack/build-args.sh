@@ -51,6 +51,13 @@ require_versions() {
 
 echo "IMAGE=ghcr.io/metio/joi-${org}-${repo}"
 echo "JB_REF=${sha}"
+# Generated libraries import some dependencies by the legacy name jb links at the
+# vendor root (import 'doc-util/main.libsonnet'). The library that owns such a
+# path publishes it under its legacy name as well, so the import resolves from a
+# root that mounts the images the way it does from a jb vendor tree.
+legacy="$(dirname "${BASH_SOURCE[0]}")/legacy-imports.json"
+echo "ALIASES=$(jq -r --arg base "${base}/" \
+  '[to_entries[] | select(.value | startswith($base)) | "\(.key)=\(.value)"] | join(" ")' "$legacy")"
 
 case "$kind" in
   single)

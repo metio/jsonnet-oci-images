@@ -21,11 +21,16 @@
 #                threads it through here, so a new upstream commit produces a
 #                new, reproducible build (there is no Renovate for library
 #                versions — discovery is the source of truth).
+#   ALIASES      optional space-separated "name=path" pairs: jb legacy import
+#                names (from hack/legacy-imports.json) the image also carries
+#                at its root as a copy of the library's own path, e.g.
+#                "doc-util=github.com/jsonnet-libs/docsonnet/doc-util"
 ARG JB_PKGS
 ARG COPY_PATH
 ARG LATEST_DIR=""
 ARG LATEST_TARGET=""
 ARG JB_REF=""
+ARG ALIASES=""
 
 # The builder only emits arch-independent Jsonnet text, so pin it to the native
 # build platform ($BUILDPLATFORM). A multi-arch push then runs jb exactly once
@@ -39,6 +44,7 @@ ARG COPY_PATH
 ARG LATEST_DIR
 ARG LATEST_TARGET
 ARG JB_REF
+ARG ALIASES
 # hack/vendor.sh holds the whole vendor-and-stage step; the ARGs above reach it
 # as environment variables. Running it outside a container builder (hack/test.sh
 # does) reproduces the image's layer on disk.

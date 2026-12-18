@@ -61,7 +61,7 @@ classify() { # paths  ->  kind|skip
 
 # Direct dependency library names from a repo's jsonnetfile.json (root if present,
 # else the newest version subdir's). Maps each dep's git remote to its repo name.
-direct_deps() { # org repo sha paths
+jsonnetfile_deps() { # org repo sha paths
   local org="$1" repo="$2" sha="$3" paths="$4" jf
   jf="$(echo "$paths" | grep -x 'jsonnetfile.json' || true)"
   [ -n "$jf" ] || jf="$(echo "$paths" | grep -E '/jsonnetfile\.json$' | sort -V | tail -1 || true)"
@@ -70,6 +70,41 @@ direct_deps() { # org repo sha paths
     | jq -c '[.dependencies[]?.source.git.remote // empty
              | sub("\\.git$";"") | sub("^https?://github.com/";"") | split("/")[1]]
              | unique' 2>/dev/null || echo '[]'
+}
+
+LEGACY_IMPORTS="$(dirname "${BASH_SOURCE[0]}")/legacy-imports.json"
+
+# Library names a repo imports from its entry files: main.libsonnet and
+# gen.libsonnet at the root, else in the newest version subdir. The generated
+# jsonnet-libs libraries ship no jsonnetfile.json and import docsonnet by jb's
+# legacy name (import 'doc-util/main.libsonnet'), so jsonnetfile_deps alone
+# misses that dependency. A canonical import github.com/<org>/<repo>/... names
+# <repo>; a legacy name listed in hack/legacy-imports.json names the repo of the
+# path it stands for. Relative imports name nothing.
+import_deps() { # org repo sha paths
+  local org="$1" repo="$2" sha="$3" paths="$4" dir="" f
+  if ! grep -qx 'main.libsonnet' <<<"$paths"; then
+    dir="$(grep -E '^[^/]+/main\.libsonnet$' <<<"$paths" | grep -vE '^(_|\.|docs/)' \
+      | sort -V | tail -1 || true)"
+    [ -n "$dir" ] || { echo '[]'; return; }
+    dir="${dir%main.libsonnet}"
+  fi
+  for f in main.libsonnet gen.libsonnet; do
+    grep -qxF "${dir}${f}" <<<"$paths" || continue
+    raw "${org}/${repo}/${sha}/${dir}${f}" 2>/dev/null || true
+  done \
+    | { grep -oE "import(str|bin)?[[:space:]]*['\"][^'\"]+['\"]" || true; } \
+    | sed -E "s/^import(str|bin)?[[:space:]]*['\"]//; s/['\"]\$//" \
+    | jq -Rsc --slurpfile legacy "$LEGACY_IMPORTS" --arg self "$repo" '
+        [split("\n")[] | select(. != "")
+         | if startswith("github.com/") then split("/")[2]
+           else ($legacy[0][split("/")[0]] // empty | split("/")[2]) end]
+        | unique - [$self]'
+}
+
+direct_deps() { # org repo sha paths
+  jq -nc --argjson a "$(jsonnetfile_deps "$@")" --argjson b "$(import_deps "$@")" \
+    '$a + $b | unique'
 }
 
 add() { # name org repo branch kind paths
