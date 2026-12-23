@@ -15,19 +15,24 @@ set -euo pipefail
 # (the token endpoint's answer for a package that does not exist) or a 404 (no
 # such tag), and 1 for any other failure. The status is read from the response
 # rather than from curl -f, whose exit code for an HTTP error differs between
-# curl builds over HTTP/2. Only timeouts, 408, 429 and 5xx are retried.
+# curl builds over HTTP/2. Only timeouts, 408, 429 and 5xx are retried. The body
+# goes to a file, which curl truncates before a retry, so the body of a retried
+# answer is never printed.
 ghcr() {
-  local auth=() out code
+  local auth=() file code status=0
   [ -n "${GHCR_TOKEN:-}" ] && auth=(-H "Authorization: Bearer $GHCR_TOKEN")
-  out="$(curl -sSL --retry 4 --retry-connrefused --retry-delay 0 --retry-max-time 60 \
+  file="$(mktemp)"
+  code="$(curl -sSL --connect-timeout 10 --max-time 30 \
+    --retry 4 --retry-connrefused --retry-delay 0 --retry-max-time 60 \
     ${auth[@]+"${auth[@]}"} -H "Accept: ${2:-application/json}" \
-    -w '\n%{http_code}' "https://ghcr.io/$1")" || return 1
-  code="${out##*$'\n'}"
+    -o "$file" -w '%{http_code}' "https://ghcr.io/$1")" || code=000
   case "$code" in
-    2??) printf '%s\n' "${out%$'\n'*}" ;;
-    403 | 404) return 22 ;;
-    *) return 1 ;;
+    2??) cat "$file" ;;
+    403 | 404) status=22 ;;
+    *) status=1 ;;
   esac
+  rm -f "$file"
+  return "$status"
 }
 
 # published_sha <org> <repo>: the revision label of :latest, or nothing when the
@@ -79,7 +84,8 @@ changed_set() {
     fi
     if got="$(published_sha "$org" "$repo")"; then
       fails=0
-      [ "$got" = "$sha" ] && continue
+      # Without a SHA to compare, a missing image would equal the empty string.
+      [ -n "$sha" ] && [ "$got" = "$sha" ] && continue
       if [ -n "$got" ]; then echo "changed: $name: published $got" >&2
       else echo "changed: $name: not published or no label" >&2; fi
     else
@@ -89,7 +95,7 @@ changed_set() {
     fi
     picked+=("$name")
   done 3< <(jq -r '.[] | [.name, .org, .repo, .sha] | @tsv' "$1")
-  jq -c '($ARGS.positional) as $p | [ .[] | select(.name as $n | $p | index($n)) ]' "$1" --args \
+  jq -c '($ARGS.positional) as $p | [ .[] | select(.name as $n | $p | index($n)) ]' "$1" --args -- \
     ${picked[@]+"${picked[@]}"}
 }
 

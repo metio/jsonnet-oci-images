@@ -161,6 +161,38 @@ check_changed "changed: three failed lookups count the rest as changed unlooked"
 manifest "$x" '{"name":"bad","org":"o","repo":"a/b","sha":"1"}'
 check_changed "changed: an unsafe repo name is built without a lookup" same \
   '[.[].name] == ["bad"] and ($calls[0] | index("o/a/b")) == null'
+manifest '{"name":"e","org":"o","repo":"e","sha":""}'
+check_changed "changed: an unpublished library without a recorded SHA is built" none \
+  '[.[].name] == ["e"]'
+manifest '{"name":"-n","org":"o","repo":"x","sha":"s3"}'
+check_changed "changed: a name that looks like a jq option is selected" old \
+  '[.[].name] == ["-n"]'
+
+# Request: ghcr maps the HTTP status to its exit code and prints only the body.
+ghcr_case() ( # http-status curl-exit expected-exit expected-output
+  # shellcheck source=hack/changed.sh
+  source "$here/changed.sh"
+  curl() {
+    while [ $# -gt 0 ]; do
+      if [ "$1" = -o ]; then echo body >"$2"; fi
+      shift
+    done
+    printf '%s' "$http"
+    return "$exit_code"
+  }
+  http="$1" exit_code="$2" status=0
+  out="$(ghcr some/path)" || status=$?
+  [ "$status" = "$3" ] && [ "$out" = "$4" ]
+)
+check_ghcr() { # description ghcr_case-arguments
+  if ghcr_case "$2" "$3" "$4" "$5"; then pass "$1"; else fail "$1"; fi
+}
+check_ghcr "ghcr: 200 prints the body" 200 0 0 body
+check_ghcr "ghcr: 403 is a missing package" 403 0 22 ""
+check_ghcr "ghcr: 404 is a missing tag" 404 0 22 ""
+check_ghcr "ghcr: 503 is a failed request" 503 0 1 ""
+check_ghcr "ghcr: a transport error is a failed request" 000 28 1 ""
+
 # Lookup: published_sha reads the label from the linux/amd64 manifest of an
 # index that also lists an attestation manifest, and from a plain manifest.
 published_case() ( # index|single
@@ -181,8 +213,8 @@ published_case() ( # index|single
   [ "$(published_sha o x)" = s2 ]
 )
 for shape in index single; do
-  if SHAPE="$shape" published_case; then pass "changed: reads the revision label from a $shape"
-  else fail "changed: reads the revision label from a $shape"; fi
+  if SHAPE="$shape" published_case; then pass "changed: reads the revision label from an image manifest served as $shape"
+  else fail "changed: reads the revision label from an image manifest served as $shape"; fi
 done
 
 exit "$failed"
