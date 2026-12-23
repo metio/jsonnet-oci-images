@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: The jsonnet-oci-images Authors
+# SPDX-License-Identifier: 0BSD
+---
+# actionlint does not know concurrency.queue yet; drop this once it does.
+paths:
+  .github/workflows/libraries.yml:
+    ignore:
+      - 'unexpected key "queue" for "concurrency" section'

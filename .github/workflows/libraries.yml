@@ -17,12 +17,16 @@ on:
         type: boolean
         default: false
 # Serialize runs: a workflow_dispatch firing during the daily cron (or two
-# dispatches) would otherwise race two discover jobs committing the refreshed
-# manifest to the same branch, and the loser's git push fails non-fast-forward.
-# Queue rather than cancel — a run cancelled mid-push could leave a partial state.
+# dispatches) would otherwise race two discover jobs pushing the refreshed
+# manifest to the same branch, and two builds of a library racing on its dated
+# tag would defeat the check that pushes it only once. queue: max keeps up to
+# 100 pending runs instead of cancelling the waiting one when the next arrives;
+# never set cancel-in-progress: true, which GitHub rejects alongside it and
+# which could cancel a run mid-push.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  queue: max
 # Least privilege: default to read; each job widens only to what it needs.
 permissions:
   contents: read
