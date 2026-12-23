@@ -63,14 +63,7 @@ jobs:
           # output is always a superset, so a transient discovery failure can
           # never drop a published library here.
           hack/discover.sh > new.json
-          # entries whose SHA changed or that are new (or everything, on force/first run)
-          if [ "$FORCE_ALL" = "true" ]; then
-            cp new.json changed.json
-          else
-            jq -c --slurpfile old libraries.json \
-              '(reduce ($old[0][]?) as $e ({}; .[$e.name]=$e.sha)) as $o
-               | [ .[] | select(.sha != ($o[.name] // "")) ]' new.json > changed.json
-          fi
+          hack/changed.sh new.json > changed.json
           # Diagnostics: what the manifest holds now vs what changed/is new.
           echo "manifest holds $(jq length new.json) libraries; $(jq length changed.json) changed or new this run"
           echo "changed/new libraries:"; jq -r '.[].name' changed.json | sed 's/^/  - /'
