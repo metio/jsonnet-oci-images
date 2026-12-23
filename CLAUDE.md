@@ -55,23 +55,36 @@ pipeline:
   ref, synthesize the `latest` alias, and stage the library's subtree plus its
   legacy aliases under one directory that the scratch stage copies in one
   `COPY`. It runs the same outside a container builder.
+- `hack/changed.sh` — the build matrix: the manifest entries whose `:latest`
+  image on ghcr.io does not carry their SHA as its revision label, read with an
+  anonymous pull token. A missing image, a missing label or a failed lookup
+  counts as changed; after three failed lookups in a row the rest count as
+  changed unlooked.
 - `hack/test.sh` — stages pinned docsonnet and cert-manager-libsonnet trees with
   `build-args.sh` + `vendor.sh` into one root and evaluates their imports with
   `jsonnet`; also checks discovery's import scan against a stubbed fetcher,
+  the decision and label parsing of `hack/changed.sh` and the tag choice of
   `hack/push-tags.sh` against a stubbed ghcr.io, and that `libraries.yml` wires
-  it in and queues its runs with `queue: max`.
+  the tags in and queues its runs with `queue: max`.
 - `hack/push-tags.sh` — prints the tags a build pushes: `:latest` always, the
   dated tag only while ghcr.io does not hold it yet. A lookup error fails the
   cell; it never counts as absent, so a dated tag is never re-pointed.
 - `hack/gen-readme.sh` — regenerates `LIBRARIES.md` from the manifest.
 - `.github/workflows/libraries.yml` — the **only** workflow. Runs daily: refresh
-  the manifest, rebuild **only** the libraries whose SHA changed, enforce the
-  single-layer gate, push `:latest` + a dated tag (only while that tag is
-  absent), cosign-sign.
+  the manifest, rebuild **only** the libraries whose published image lacks
+  their SHA, enforce the single-layer gate, push `:latest` + a dated tag (only
+  while that tag is absent), cosign-sign.
 
 **The SHA in the manifest IS the change detector.** When upstream pushes a
-commit, `discover.sh` records the new SHA, the manifest diff triggers a rebuild
-of exactly that library. This is what replaced Renovate **for tracking library
+commit, `discover.sh` records the new SHA, and `hack/changed.sh` rebuilds every
+library whose published `:latest` image does not carry that SHA as its
+`org.opencontainers.image.revision` label. Comparing against ghcr.io rather than
+the committed manifest retries a library whose last build failed on the next
+run; a lookup that fails counts as changed. A library whose build keeps failing
+stays in `libraries.json` and the joi chart and shows as a red cell every day
+until it builds or is removed by hand; a change to an image's content that
+leaves the upstream SHA alone (`hack/legacy-imports.json`, `build-args.sh`)
+still needs `all: true`. This is what replaced Renovate **for tracking library
 versions** — do not re-introduce a Renovate manager that pins library tags/SHAs.
 (The org-preset Renovate managing GitHub Actions / the base image is fine and
 unrelated.)
@@ -106,8 +119,9 @@ ghcr.io), `id-token: write` (cosign keyless).
 - **`discover` job** (single runner) — runs `hack/discover.sh` to regenerate the
   manifest, diffs it against the committed `libraries.json`, and on any change
   commits the refreshed `libraries.json` + regenerated `LIBRARIES.md` back to the
-  repo (as `github-actions[bot]`). It computes the **changed set** (entries whose
-  SHA differs from the old manifest, or new ones; everything when forced) and
+  repo (as `github-actions[bot]`). It computes the **changed set** with
+  `hack/changed.sh` (entries whose published `:latest` revision label differs
+  from the manifest SHA or cannot be read; everything when forced) and
   emits it as the build matrix, plus an `any` flag and the shared dated calver
   tag (`date +'%Y.%-m.%-d'`, computed once so the whole matrix shares one date;
   a library's dated tag is pushed only by its first build of that day).
@@ -120,9 +134,12 @@ ghcr.io), `id-token: write` (cosign keyless).
 The PR gate (`verify.yml`) runs hadolint, `breto run ci-lint` and
 `hack/test.sh`, which checks that imports resolving in a jb vendor tree also
 resolve across the staged image trees (`jb`, `jsonnet`, `jq` and network access
-to GitHub; `GITHUB_TOKEN` optional), plus offline cases for `hack/push-tags.sh`
-and the workflow's tag wiring and concurrency. Beyond that, correctness is
-enforced by the build itself across three layers, all inside the `build` job:
+to GitHub; `GITHUB_TOKEN` optional), plus offline cases against
+stubbed registry answers for `hack/changed.sh` (an outdated, equal, missing or
+unreadable published revision, the lookup budget, the name check and
+`FORCE_ALL`) and `hack/push-tags.sh`, and checks of the workflow's tag wiring
+and concurrency. Beyond that, correctness is enforced by the build itself across
+three layers, all inside the `build` job:
 
 1. **The build must succeed.** `jb init` + `jb install` of every `JB_PKGS` target
    at the pinned `JB_REF` has to resolve — a library whose `jsonnetfile.json` or
