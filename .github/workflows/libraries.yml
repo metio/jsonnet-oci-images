@@ -17,12 +17,16 @@ on:
         type: boolean
         default: false
 # Serialize runs: a workflow_dispatch firing during the daily cron (or two
-# dispatches) would otherwise race two discover jobs committing the refreshed
-# manifest to the same branch, and the loser's git push fails non-fast-forward.
-# Queue rather than cancel — a run cancelled mid-push could leave a partial state.
+# dispatches) would otherwise race two discover jobs pushing the refreshed
+# manifest to the same branch, and two builds of a library racing on its dated
+# tag would defeat the check that pushes it only once. queue: max keeps up to
+# 100 pending runs instead of cancelling the waiting one when the next arrives;
+# never set cancel-in-progress: true, which GitHub rejects alongside it and
+# which could cancel a run mid-push.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  queue: max
 # Least privilege: default to read; each job widens only to what it needs.
 permissions:
   contents: read
@@ -75,9 +79,10 @@ jobs:
         run: |
           n=$(jq length changed.json)
           any=$([ "$n" -gt 0 ] && echo true || echo false)
-          # Shared calver tag for everything (re)built in this run — the metio
-          # calendar convention. Pushed alongside :latest so users can pin an
-          # image to an immutable dated snapshot instead of the moving :latest.
+          # Shared calver tag for everything built in this run — the metio
+          # calendar convention. A library's dated tag names its first build of
+          # the day and is never re-pointed (hack/push-tags.sh), so users can pin
+          # an immutable dated snapshot instead of the moving :latest.
           {
             echo "any=$any"
             echo "matrix=$(jq -c '{lib: .}' changed.json)"
@@ -168,6 +173,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - id: tags
+        name: Choose tags (the dated tag only if absent)
+        env:
+          DATE: ${{ needs.discover.outputs.date }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tags="$(hack/push-tags.sh "$IMAGE" "$DATE")"
+          { echo 'list<<TAGS_EOF'; echo "$tags"; echo 'TAGS_EOF'; } >> "$GITHUB_OUTPUT"
       - id: push
         name: Build and push (:latest + dated calver tag)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
@@ -190,12 +204,10 @@ jobs:
           # data layer.
           platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/ppc64le,linux/riscv64,linux/s390x
           # :latest is the moving tag (auto-updates on every upstream change);
-          # the dated tag is an immutable snapshot users can pin to. A library is
-          # only (re)built when its upstream SHA changes, so each dated tag marks
-          # a distinct content version — between changes the content is identical.
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ needs.discover.outputs.date }}
+          # the dated tag is an immutable snapshot users can pin to. The tags
+          # step adds it only while ghcr.io does not hold it, so a later build on
+          # the same day moves :latest alone and never re-points the dated tag.
+          tags: ${{ steps.tags.outputs.list }}
           build-args: |
             JB_PKGS=${{ env.JB_PKGS }}
             COPY_PATH=${{ env.COPY_PATH }}

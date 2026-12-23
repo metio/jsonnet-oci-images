@@ -42,6 +42,62 @@ discover_case() (
 if discover_case; then pass "discover: doc-util import makes docsonnet a dependency"
 else fail "discover: doc-util import makes docsonnet a dependency"; fi
 
+
+# Tags: the dated tag is pushed only while ghcr.io does not hold it, and every
+# lookup error fails before anything is pushed. ghcr_get is stubbed by path:
+# the token request answers $tok_status, the manifest request $man_status with
+# body $man_body (or exit status $man_rc); validation cases pass no status and
+# must never reach ghcr_get.
+tags_case() ( # expected-output-or-FAIL image date tok_status man_status man_body [man_rc]
+  # shellcheck source=hack/push-tags.sh
+  source "$here/push-tags.sh"
+  want="$1" image="$2" date="$3" tok_status="$4" man_status="$5" man_body="$6" man_rc="${7:-0}"
+  ghcr_get() {
+    : >"$tmp/ghcr-called"
+    case "$1" in
+      token\?*) printf '{"token":"t"}' >"$2"; echo "$tok_status" ;;
+      v2/*/manifests/*) printf '%s' "$man_body" >"$2"; echo "$man_status"; return "$man_rc" ;;
+      *) echo "unexpected path $1" >&2; exit 99 ;;
+    esac
+  }
+  rm -f "$tmp/ghcr-called"
+  if out="$(push_tags "$image" "$date" 2>/dev/null)"; then
+    [ "$want" != FAIL ] && [ "$out" = "$want" ]
+  else
+    [ "$want" = FAIL ] && [ -z "$out" ] && { [ -n "$man_status" ] || [ ! -e "$tmp/ghcr-called" ]; }
+  fi
+)
+tags_check() { # description args...
+  local d="$1"; shift
+  if tags_case "$@"; then pass "tags: $d"; else fail "tags: $d"; fi
+}
+img=ghcr.io/metio/joi-a-b
+unknown='{"errors":[{"code":"MANIFEST_UNKNOWN"}]}'
+tags_check "a present dated tag is not re-pointed" "$img:latest" "$img" 2026.12.23 200 200 '{}'
+tags_check "an absent dated tag (MANIFEST_UNKNOWN) is pushed" "$img:latest"$'\n'"$img:2026.12.23" "$img" 2026.12.23 200 404 "$unknown"
+tags_check "an absent dated tag (NAME_UNKNOWN) is pushed" "$img:latest"$'\n'"$img:2026.12.23" "$img" 2026.12.23 200 404 '{"errors":[{"code":"NAME_UNKNOWN"}]}'
+tags_check "a refused token fails" FAIL "$img" 2026.12.23 403 404 "$unknown"
+tags_check "a 401 manifest answer fails" FAIL "$img" 2026.12.23 200 401 '{}'
+tags_check "a 500 manifest answer fails" FAIL "$img" 2026.12.23 200 500 '{}'
+tags_check "a transport failure fails" FAIL "$img" 2026.12.23 200 000 '' 7
+tags_check "a 404 with an unknown body fails" FAIL "$img" 2026.12.23 200 404 'not found'
+tags_check "an image with a slash is refused" FAIL ghcr.io/metio/joi-a/b 2026.12.23 '' '' ''
+tags_check "a foreign registry is refused" FAIL docker.io/x/y 2026.12.23 '' '' ''
+tags_check "an ISO date is refused" FAIL "$img" 2026-12-23 '' '' ''
+
+# Workflow: the push takes its tags from hack/push-tags.sh, and runs queue
+# instead of cancelling one another.
+wf="$here/../.github/workflows/libraries.yml"
+# shellcheck disable=SC2016 # the patterns are literal workflow expressions
+if grep -q 'hack/push-tags.sh' "$wf" && grep -q 'tags: \${{ steps.tags.outputs.list }}' "$wf" \
+  && ! grep -q 'IMAGE }}:\${{ needs.discover.outputs.date }}' "$wf"; then
+  pass "workflow: the push step takes its tags from hack/push-tags.sh"
+else fail "workflow: the push step takes its tags from hack/push-tags.sh"; fi
+conc="$(awk '/^concurrency:/{on=1; next} on && /^[^ ]/{exit} on' "$wf")"
+if grep -Eq '^ +queue: max$' <<<"$conc" && ! grep -Eq 'cancel-in-progress: *true' <<<"$conc"; then
+  pass "workflow: pending runs queue (queue: max) and none is cancelled"
+else fail "workflow: pending runs queue (queue: max) and none is cancelled"; fi
+
 # Images: stage docsonnet and cert-manager-libsonnet exactly as their images
 # publish them into one root, the way the jaas chart mounts several libraries,
 # and evaluate what a jb vendor tree evaluates.

@@ -57,11 +57,17 @@ pipeline:
   `COPY`. It runs the same outside a container builder.
 - `hack/test.sh` — stages pinned docsonnet and cert-manager-libsonnet trees with
   `build-args.sh` + `vendor.sh` into one root and evaluates their imports with
-  `jsonnet`; also checks discovery's import scan against a stubbed fetcher.
+  `jsonnet`; also checks discovery's import scan against a stubbed fetcher,
+  `hack/push-tags.sh` against a stubbed ghcr.io, and that `libraries.yml` wires
+  it in and queues its runs with `queue: max`.
+- `hack/push-tags.sh` — prints the tags a build pushes: `:latest` always, the
+  dated tag only while ghcr.io does not hold it yet. A lookup error fails the
+  cell; it never counts as absent, so a dated tag is never re-pointed.
 - `hack/gen-readme.sh` — regenerates `LIBRARIES.md` from the manifest.
 - `.github/workflows/libraries.yml` — the **only** workflow. Runs daily: refresh
   the manifest, rebuild **only** the libraries whose SHA changed, enforce the
-  single-layer gate, push `:latest` + a dated tag, cosign-sign.
+  single-layer gate, push `:latest` + a dated tag (only while that tag is
+  absent), cosign-sign.
 
 **The SHA in the manifest IS the change detector.** When upstream pushes a
 commit, `discover.sh` records the new SHA, the manifest diff triggers a rebuild
@@ -83,6 +89,13 @@ It lints the one generic `Containerfile` with **hadolint** (config in
 **actionlint** (which also shellchecks the `run:` blocks), behind a single
 `all-green` aggregate that is the only check to mark required. This keeps
 Containerfile-only and workflow-only PRs auto-mergeable with zero manual work.
+`.github/actionlint.yaml` ignores actionlint's `unexpected key "queue"` error
+in `libraries.yml` only, until actionlint knows `concurrency.queue`.
+
+`libraries.yml` runs are serialized in one concurrency group with `queue: max`:
+pending runs queue (up to 100) and none is cancelled, so a forced dispatch is
+never dropped by the next cron, the manifest push never races, and two builds
+of a library never race on its dated tag. Never add `cancel-in-progress: true`.
 
 `libraries.yml` is the build pipeline; it both validates and releases. It fires
 on a daily `cron` and on `workflow_dispatch` (an `all: true` input forces a
@@ -96,7 +109,8 @@ ghcr.io), `id-token: write` (cosign keyless).
   repo (as `github-actions[bot]`). It computes the **changed set** (entries whose
   SHA differs from the old manifest, or new ones; everything when forced) and
   emits it as the build matrix, plus an `any` flag and the shared dated calver
-  tag (`date +'%Y.%-m.%-d'`, computed once so the whole matrix shares one date).
+  tag (`date +'%Y.%-m.%-d'`, computed once so the whole matrix shares one date;
+  a library's dated tag is pushed only by its first build of that day).
 - **`build` job** (matrix over the changed libraries, `fail-fast: false`,
   bounded `max-parallel`, gated on `discover.any == 'true'`) — computes build
   args via `hack/build-args.sh`, builds, **validates**, then pushes and signs.
@@ -106,8 +120,9 @@ ghcr.io), `id-token: write` (cosign keyless).
 The PR gate (`verify.yml`) runs hadolint, `breto run ci-lint` and
 `hack/test.sh`, which checks that imports resolving in a jb vendor tree also
 resolve across the staged image trees (`jb`, `jsonnet`, `jq` and network access
-to GitHub; `GITHUB_TOKEN` optional). Beyond that, correctness is enforced by the
-build itself across three layers, all inside the `build` job:
+to GitHub; `GITHUB_TOKEN` optional), plus offline cases for `hack/push-tags.sh`
+and the workflow's tag wiring and concurrency. Beyond that, correctness is
+enforced by the build itself across three layers, all inside the `build` job:
 
 1. **The build must succeed.** `jb init` + `jb install` of every `JB_PKGS` target
    at the pinned `JB_REF` has to resolve — a library whose `jsonnetfile.json` or
@@ -152,13 +167,15 @@ manifest has exactly one layer (see **Local builds**).
   `main.libsonnet` re-imports the newest version (the "grafonnet trick",
   generalized). Consumers pin a version in the import path or import `latest`.
 - **The image tag is a separate axis: `:latest` + a dated calver tag.** Every
-  (re)build pushes the moving `:latest` AND an immutable `:<YYYY.M.D>` snapshot
-  (the metio calendar convention; the date is computed once per run in the
-  `discover` job and shared across the matrix). Since a library is only rebuilt
-  when its upstream SHA changes, each dated tag marks a distinct content version
-  — between changes the content is byte-identical. Both tags point at the same
-  multi-arch index. Users pin `:latest` for auto-update, a dated tag for
-  reproducibility, or a digest for absolute immutability.
+  (re)build pushes the moving `:latest`, and the day's first build of a library
+  also an immutable `:<YYYY.M.D>` snapshot (the metio calendar convention; the
+  date is computed once per run in the `discover` job and shared across the
+  matrix). `hack/push-tags.sh` pushes the dated tag only while ghcr.io does not
+  hold it, so a second run on the same day never re-points it; builds are not
+  byte-reproducible, so even a same-SHA rebuild would. For the day's first build
+  both tags point at the same multi-arch index. Users pin `:latest` for
+  auto-update, a dated tag for reproducibility, or a digest for absolute
+  immutability.
 
 ## Build args (passed by the workflow per library)
 
@@ -179,11 +196,11 @@ and no GitHub Release object; **the published images are the release.**
   `IMAGE` env var that `build-args.sh` prints). Auth is the workflow's
   `GITHUB_TOKEN` via `docker/login-action` against `ghcr.io`.
 - **Versioning is calendar-based**, not semver and not git-tag-driven. Every
-  successful build pushes two tags at the same multi-arch index: the moving
-  `:latest` and an immutable `:<YYYY.M.D>` snapshot (the metio calver convention;
-  the date is the `discover` job's shared value). A library is only rebuilt when
-  its upstream SHA moves, so each dated tag marks a genuinely distinct content
-  version — between rebuilds the content is byte-identical.
+  successful build pushes the moving `:latest`; the day's first build of a
+  library also pushes an immutable `:<YYYY.M.D>` snapshot at the same index (the
+  metio calver convention; the date is the `discover` job's shared value). A
+  later build that day finds the dated tag on ghcr.io and moves only `:latest`;
+  a dated tag is never re-pointed.
 - **OCI labels** stamp `org.opencontainers.image.source` (this repo) and
   `org.opencontainers.image.revision` (the upstream library's HEAD SHA from the
   manifest), so a pushed image is traceable back to the exact upstream commit it

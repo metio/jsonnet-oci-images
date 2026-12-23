@@ -85,13 +85,16 @@ upstream:
   changes, so an `OCIRepository` on `:latest` re-pulls the newest content on its
   interval. Best for "always current".
 - **`:<YYYY.M.D>`** — an immutable dated snapshot (metio calendar convention,
-  e.g. `:2026.6.16`). Each rebuild pushes one alongside `:latest`. A library is
-  only rebuilt when its upstream SHA changes, so **each dated tag marks a
-  distinct content version** — pin to one for reproducible renders that won't
-  drift. List the available dates with any registry tool, e.g.
+  e.g. `:2026.6.16`). It names the first build of a library on that day and is
+  **never re-pointed**: a later rebuild on the same day moves only `:latest`, so
+  content built later that day is reachable by `:latest` and its digest until
+  upstream next moves. A library is only rebuilt when its upstream SHA changes,
+  so each dated tag marks a distinct content version — pin to one for
+  reproducible renders that won't drift. List the available dates with any registry tool, e.g.
   `crane ls ghcr.io/metio/joi-grafana-grafonnet`.
 
-Both tags point at the same multi-arch index, so pinning costs nothing extra.
+For the day's first build both tags point at the same multi-arch index, so
+pinning costs nothing extra.
 For absolute immutability, pin by digest (`@sha256:…`), which `OCIRepository`
 also supports.
 
