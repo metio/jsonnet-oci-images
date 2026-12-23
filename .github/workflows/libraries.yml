@@ -3,8 +3,9 @@
 
 # Builds every Jsonnet-OCI-Image from the generic Containerfile, driven entirely
 # by libraries.json. No per-library file, no hardcoded version, no Renovate:
-# discover.sh records each upstream library's current HEAD SHA, so a new commit
-# upstream changes the manifest and ONLY the changed images rebuild;
+# discover.sh records each upstream library's current HEAD SHA and changed.sh
+# rebuilds ONLY the images whose published revision label differs from it, so a
+# new upstream commit or a failed earlier build triggers a rebuild;
 # build-args.sh enumerates versions at that SHA. Zero manual upkeep.
 name: Build Libraries
 on:

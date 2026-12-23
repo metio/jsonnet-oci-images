@@ -88,9 +88,10 @@ upstream:
   e.g. `:2026.6.16`). It names the first build of a library on that day and is
   **never re-pointed**: a later rebuild on the same day moves only `:latest`, so
   content built later that day is reachable by `:latest` and its digest until
-  upstream next moves. A library is only rebuilt when its upstream SHA changes,
-  so each dated tag marks a distinct content version — pin to one for
-  reproducible renders that won't drift. List the available dates with any registry tool, e.g.
+  the library is next rebuilt. A library is only rebuilt when its published image
+  is not known to carry the upstream SHA, or on demand. Pin to a dated tag for
+  reproducible renders that won't drift. List the available dates with any
+  registry tool, e.g.
   `crane ls ghcr.io/metio/joi-grafana-grafonnet`.
 
 For the day's first build both tags point at the same multi-arch index, so
@@ -114,11 +115,12 @@ There are no per-library files and no version numbers to maintain:
   the dependencies of every library that imports `doc-util/main.libsonnet`, so
   that import resolves across mounted images as it does in a jb vendor tree.
 - **`.github/workflows/libraries.yml`** — runs daily: refreshes the manifest and
-  **rebuilds only the libraries whose upstream SHA changed** (or all, on demand).
+  **rebuilds only the libraries whose published image lacks the upstream SHA**
+  (or all, on demand), so a failed build is retried on the next run.
   Each build is verified to be a single layer before it is pushed and signed.
 
-A new upstream commit moves the SHA → the manifest changes → that one image
-rebuilds. A brand-new jsonnet-libs repo is discovered automatically. No tags, no
+A new upstream commit moves the SHA → the published image no longer carries it
+→ that one image rebuilds, and keeps being retried daily until a build succeeds. A brand-new jsonnet-libs repo is discovered automatically. No tags, no
 manual version bumps, and **no Renovate for library versions** — the SHA-based
 detection makes it unnecessary. (Renovate, via the org-wide
 [`metio/renovate-config`](https://github.com/metio/renovate-config) preset this
