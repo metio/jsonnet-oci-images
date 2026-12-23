@@ -117,4 +117,52 @@ check_eval "images: legacy import doc-util/main.libsonnet resolves" \
 check_eval "images: cert-manager-libsonnet evaluates its doc-util import" \
   "(import 'github.com/jsonnet-libs/cert-manager-libsonnet/latest/main.libsonnet')['#']"
 
+# Build matrix: hack/changed.sh selects every entry whose published :latest
+# image does not carry the manifest SHA, with the registry lookup stubbed.
+x='{"name":"x","org":"o","repo":"x","sha":"s2"}'
+y='{"name":"y","org":"o","repo":"y","sha":"t1"}'
+manifest() { printf '%s\n' "$@" | jq -s . >"$tmp/manifest.json"; }
+calls="$tmp/calls"
+changed_case() ( # description jq-assertion; stubs come from the caller's env
+  # shellcheck source=hack/changed.sh
+  source "$here/changed.sh"
+  published_sha() {
+    echo "$1/$2" >>"$calls"
+    case "$STUB" in
+      old) [ "$2" = x ] && echo s1 || echo t1 ;;
+      same) [ "$2" = x ] && echo s2 || echo t1 ;;
+      none) : ;;
+      fail) return 1 ;;
+      never) echo "published_sha called" >&2; return 1 ;;
+    esac
+  }
+  : >"$calls"
+  out="$(changed_set "$tmp/manifest.json" 2>/dev/null)"
+  jq -e --slurpfile calls <(jq -R . "$calls" | jq -s .) "$2" <<<"$out" >/dev/null
+)
+check_changed() { # description stub assertion [FORCE_ALL]
+  if FORCE_ALL="${4:-}" STUB="$2" changed_case "$1" "$3"; then pass "$1"; else fail "$1"; fi
+}
+manifest "$x" "$y"
+printf '%s\n' "$x" "$y" | jq -s . >"$tmp/old.json"
+export OLD_MANIFEST="$tmp/old.json"
+check_changed "changed: a published SHA older than the manifest is rebuilt" old \
+  '[.[].name] == ["x"]'
+check_changed "changed: a published SHA equal to the manifest is skipped" same \
+  '. == []'
+check_changed "changed: an unpublished library is built" none \
+  '[.[].name] == ["x","y"]'
+check_changed "changed: a failed lookup counts as changed" fail \
+  '[.[].name] == ["x","y"]'
+check_changed "changed: FORCE_ALL selects every entry without a lookup" never \
+  '[.[].name] == ["x","y"] and ($calls[0] | length) == 0' true
+manifest "$x" "$y" '{"name":"a","org":"o","repo":"a","sha":"1"}' \
+  '{"name":"b","org":"o","repo":"b","sha":"2"}' '{"name":"c","org":"o","repo":"c","sha":"3"}'
+check_changed "changed: three failed lookups count the rest as changed unlooked" fail \
+  'length == 5 and ($calls[0] | length) == 3'
+manifest "$x" '{"name":"bad","org":"o","repo":"a/b","sha":"1"}'
+check_changed "changed: an unsafe repo name is built without a lookup" same \
+  '[.[].name] == ["bad"] and ($calls[0] | index("o/a/b")) == null'
+unset OLD_MANIFEST
+
 exit "$failed"
