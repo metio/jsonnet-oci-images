@@ -88,6 +88,7 @@ tags_check "an ISO date is refused" FAIL "$img" 2026-12-23 '' '' ''
 # Workflow: the push takes its tags from hack/push-tags.sh, and runs queue
 # instead of cancelling one another.
 wf="$here/../.github/workflows/libraries.yml"
+# shellcheck disable=SC2016 # the patterns are literal workflow expressions
 if grep -q 'hack/push-tags.sh' "$wf" && grep -q 'tags: \${{ steps.tags.outputs.list }}' "$wf" \
   && ! grep -q 'IMAGE }}:\${{ needs.discover.outputs.date }}' "$wf"; then
   pass "workflow: the push step takes its tags from hack/push-tags.sh"
