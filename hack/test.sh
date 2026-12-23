@@ -144,8 +144,6 @@ check_changed() { # description stub assertion [FORCE_ALL]
   if FORCE_ALL="${4:-}" STUB="$2" changed_case "$1" "$3"; then pass "$1"; else fail "$1"; fi
 }
 manifest "$x" "$y"
-printf '%s\n' "$x" "$y" | jq -s . >"$tmp/old.json"
-export OLD_MANIFEST="$tmp/old.json"
 check_changed "changed: a published SHA older than the manifest is rebuilt" old \
   '[.[].name] == ["x"]'
 check_changed "changed: a published SHA equal to the manifest is skipped" same \
@@ -163,6 +161,28 @@ check_changed "changed: three failed lookups count the rest as changed unlooked"
 manifest "$x" '{"name":"bad","org":"o","repo":"a/b","sha":"1"}'
 check_changed "changed: an unsafe repo name is built without a lookup" same \
   '[.[].name] == ["bad"] and ($calls[0] | index("o/a/b")) == null'
-unset OLD_MANIFEST
+# Lookup: published_sha reads the label from the linux/amd64 manifest of an
+# index that also lists an attestation manifest, and from a plain manifest.
+published_case() ( # index|single
+  # shellcheck source=hack/changed.sh
+  source "$here/changed.sh"
+  ghcr() {
+    case "$1" in
+      token\?*) echo '{"token":"t"}' ;;
+      */manifests/latest)
+        if [ "$SHAPE" = index ]; then
+          echo '{"manifests":[{"digest":"sha256:att","platform":{"os":"unknown","architecture":"unknown"}},{"digest":"sha256:amd","platform":{"os":"linux","architecture":"amd64"}}]}'
+        else echo '{"config":{"digest":"sha256:cfg"}}'; fi ;;
+      */manifests/sha256:amd) echo '{"config":{"digest":"sha256:cfg"}}' ;;
+      */blobs/sha256:cfg) echo '{"config":{"Labels":{"org.opencontainers.image.revision":"s2"}}}' ;;
+      *) return 22 ;;
+    esac
+  }
+  [ "$(published_sha o x)" = s2 ]
+)
+for shape in index single; do
+  if SHAPE="$shape" published_case; then pass "changed: reads the revision label from a $shape"
+  else fail "changed: reads the revision label from a $shape"; fi
+done
 
 exit "$failed"
