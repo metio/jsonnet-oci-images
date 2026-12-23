@@ -7,6 +7,8 @@
 # only bash and jq. DISCOVER names another discover.sh to run the cases against.
 #
 #   hack/test-discover.sh
+# The jq filters below are single-quoted on purpose: $old and $m are jq variables.
+# shellcheck disable=SC2016
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
