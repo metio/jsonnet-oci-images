@@ -79,9 +79,10 @@ jobs:
         run: |
           n=$(jq length changed.json)
           any=$([ "$n" -gt 0 ] && echo true || echo false)
-          # Shared calver tag for everything (re)built in this run — the metio
-          # calendar convention. Pushed alongside :latest so users can pin an
-          # image to an immutable dated snapshot instead of the moving :latest.
+          # Shared calver tag for everything built in this run — the metio
+          # calendar convention. A library's dated tag names its first build of
+          # the day and is never re-pointed (hack/push-tags.sh), so users can pin
+          # an immutable dated snapshot instead of the moving :latest.
           {
             echo "any=$any"
             echo "matrix=$(jq -c '{lib: .}' changed.json)"
@@ -203,9 +204,9 @@ jobs:
           # data layer.
           platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/ppc64le,linux/riscv64,linux/s390x
           # :latest is the moving tag (auto-updates on every upstream change);
-          # the dated tag is an immutable snapshot users can pin to. A library is
-          # only (re)built when its upstream SHA changes, so each dated tag marks
-          # a distinct content version — between changes the content is identical.
+          # the dated tag is an immutable snapshot users can pin to. The tags
+          # step adds it only while ghcr.io does not hold it, so a later build on
+          # the same day moves :latest alone and never re-points the dated tag.
           tags: ${{ steps.tags.outputs.list }}
           build-args: |
             JB_PKGS=${{ env.JB_PKGS }}

@@ -21,7 +21,8 @@ SPDX-License-Identifier: 0BSD
 $(jq -r 'length' "$manifest") libraries. Pick the library version in the import path
 (all upstream versions are inside the image; multi-version libraries also carry a
 synthesized \`latest\` alias). Pin the image with \`:latest\` (moving) or an immutable
-dated tag \`:<YYYY.M.D>\` — each rebuild pushes both. See the README for details.
+dated tag \`:<YYYY.M.D>\`, which names the day's first build and is never re-pointed.
+See the README for details.
 
 | Library | Image | Upstream | Description |
 |---|---|---|---|
