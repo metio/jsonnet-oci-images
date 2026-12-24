@@ -59,7 +59,9 @@ pipeline:
   `build-args.sh` + `vendor.sh` into one root and evaluates their imports with
   `jsonnet`; also checks discovery's import scan against a stubbed fetcher,
   `hack/push-tags.sh` against a stubbed ghcr.io, and that `libraries.yml` wires
-  it in and queues its runs with `queue: max`.
+  it in and queues its runs with `queue: max`; and runs `hack/test-discover.sh`,
+  the discovery cases against a fake GitHub (a `curl` stub on `PATH`; bash and
+  `jq` only).
 - `hack/push-tags.sh` — prints the tags a build pushes: `:latest` always, the
   dated tag only while ghcr.io does not hold it yet. A lookup error fails the
   cell; it never counts as absent, so a dated tag is never re-pointed.
@@ -139,8 +141,10 @@ enforced by the build itself across three layers, all inside the `build` job:
 3. **Manifest integrity is self-defending.** `discover.sh` is additive-only (the
    output is always a superset of the committed manifest; `curl --retry-all-errors`
    absorbs transient upstream blips), so a flaky discovery run can never silently
-   drop a still-published library from the build set — there is no test guarding
-   this because the script's superset property makes the failure mode impossible.
+   drop a still-published library from the build set. Every library is read at
+   one resolved commit SHA, and a library with any failed read keeps its
+   committed entry whole, closure included; preserved entries count as edges
+   when fresh closures are resolved. `hack/test-discover.sh` guards both.
 
 To exercise the gate locally, build a single non-native platform to an
 `oci-archive` and inspect that the config declares the target arch and the

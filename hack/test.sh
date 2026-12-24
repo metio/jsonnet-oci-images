@@ -13,6 +13,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 failed=0
+"$here/test-discover.sh" || failed=1
 pass() { echo "ok   - $1"; }
 fail() { echo "FAIL - $1" >&2; failed=1; }
 
