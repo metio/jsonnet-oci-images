@@ -117,4 +117,104 @@ check_eval "images: legacy import doc-util/main.libsonnet resolves" \
 check_eval "images: cert-manager-libsonnet evaluates its doc-util import" \
   "(import 'github.com/jsonnet-libs/cert-manager-libsonnet/latest/main.libsonnet')['#']"
 
+# Build matrix: hack/changed.sh selects every entry whose published :latest
+# image does not carry the manifest SHA, with the registry lookup stubbed.
+x='{"name":"x","org":"o","repo":"x","sha":"s2"}'
+y='{"name":"y","org":"o","repo":"y","sha":"t1"}'
+manifest() { printf '%s\n' "$@" | jq -s . >"$tmp/manifest.json"; }
+calls="$tmp/calls"
+changed_case() ( # description jq-assertion; stubs come from the caller's env
+  # shellcheck source=hack/changed.sh
+  source "$here/changed.sh"
+  published_sha() {
+    echo "$1/$2" >>"$calls"
+    case "$STUB" in
+      old) [ "$2" = x ] && echo s1 || echo t1 ;;
+      same) [ "$2" = x ] && echo s2 || echo t1 ;;
+      none) : ;;
+      fail) return 1 ;;
+      never) echo "published_sha called" >&2; return 1 ;;
+    esac
+  }
+  : >"$calls"
+  out="$(changed_set "$tmp/manifest.json" 2>/dev/null)"
+  jq -e --slurpfile calls <(jq -R . "$calls" | jq -s .) "$2" <<<"$out" >/dev/null
+)
+check_changed() { # description stub assertion [FORCE_ALL]
+  if FORCE_ALL="${4:-}" STUB="$2" changed_case "$1" "$3"; then pass "$1"; else fail "$1"; fi
+}
+manifest "$x" "$y"
+check_changed "changed: a published SHA older than the manifest is rebuilt" old \
+  '[.[].name] == ["x"]'
+check_changed "changed: a published SHA equal to the manifest is skipped" same \
+  '. == []'
+check_changed "changed: an unpublished library is built" none \
+  '[.[].name] == ["x","y"]'
+check_changed "changed: a failed lookup counts as changed" fail \
+  '[.[].name] == ["x","y"]'
+check_changed "changed: FORCE_ALL selects every entry without a lookup" never \
+  '[.[].name] == ["x","y"] and ($calls[0] | length) == 0' true
+manifest "$x" "$y" '{"name":"a","org":"o","repo":"a","sha":"1"}' \
+  '{"name":"b","org":"o","repo":"b","sha":"2"}' '{"name":"c","org":"o","repo":"c","sha":"3"}'
+check_changed "changed: three failed lookups count the rest as changed unlooked" fail \
+  'length == 5 and ($calls[0] | length) == 3'
+manifest "$x" '{"name":"bad","org":"o","repo":"a/b","sha":"1"}'
+check_changed "changed: an unsafe repo name is built without a lookup" same \
+  '[.[].name] == ["bad"] and ($calls[0] | index("o/a/b")) == null'
+manifest '{"name":"e","org":"o","repo":"e","sha":""}'
+check_changed "changed: an unpublished library without a recorded SHA is built" none \
+  '[.[].name] == ["e"]'
+manifest '{"name":"-n","org":"o","repo":"x","sha":"s3"}'
+check_changed "changed: a name that looks like a jq option is selected" old \
+  '[.[].name] == ["-n"]'
+
+# Request: ghcr maps the HTTP status to its exit code and prints only the body.
+ghcr_case() ( # http-status curl-exit expected-exit expected-output
+  # shellcheck source=hack/changed.sh
+  source "$here/changed.sh"
+  curl() {
+    while [ $# -gt 0 ]; do
+      if [ "$1" = -o ]; then echo body >"$2"; fi
+      shift
+    done
+    printf '%s' "$http"
+    return "$exit_code"
+  }
+  http="$1" exit_code="$2" status=0
+  out="$(ghcr some/path)" || status=$?
+  [ "$status" = "$3" ] && [ "$out" = "$4" ]
+)
+check_ghcr() { # description ghcr_case-arguments
+  if ghcr_case "$2" "$3" "$4" "$5"; then pass "$1"; else fail "$1"; fi
+}
+check_ghcr "ghcr: 200 prints the body" 200 0 0 body
+check_ghcr "ghcr: 403 is a missing package" 403 0 22 ""
+check_ghcr "ghcr: 404 is a missing tag" 404 0 22 ""
+check_ghcr "ghcr: 503 is a failed request" 503 0 1 ""
+check_ghcr "ghcr: a transport error is a failed request" 000 28 1 ""
+
+# Lookup: published_sha reads the label from the linux/amd64 manifest of an
+# index that also lists an attestation manifest, and from a plain manifest.
+published_case() ( # index|single
+  # shellcheck source=hack/changed.sh
+  source "$here/changed.sh"
+  ghcr() {
+    case "$1" in
+      token\?*) echo '{"token":"t"}' ;;
+      */manifests/latest)
+        if [ "$SHAPE" = index ]; then
+          echo '{"manifests":[{"digest":"sha256:att","platform":{"os":"unknown","architecture":"unknown"}},{"digest":"sha256:amd","platform":{"os":"linux","architecture":"amd64"}}]}'
+        else echo '{"config":{"digest":"sha256:cfg"}}'; fi ;;
+      */manifests/sha256:amd) echo '{"config":{"digest":"sha256:cfg"}}' ;;
+      */blobs/sha256:cfg) echo '{"config":{"Labels":{"org.opencontainers.image.revision":"s2"}}}' ;;
+      *) return 22 ;;
+    esac
+  }
+  [ "$(published_sha o x)" = s2 ]
+)
+for shape in index single; do
+  if SHAPE="$shape" published_case; then pass "changed: reads the revision label from an image manifest served as $shape"
+  else fail "changed: reads the revision label from an image manifest served as $shape"; fi
+done
+
 exit "$failed"
