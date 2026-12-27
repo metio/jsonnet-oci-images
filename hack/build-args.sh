@@ -76,6 +76,12 @@ case "$kind" in
     ;;
   grafonnet-gen)
     read_versions "gen/"
+    # Only the numbered releases count: upstream ships its own gen/grafonnet-latest
+    # (a jb package pinned to a moving ref), which the synthesized alias replaces.
+    keep=(); for v in "${vers[@]+"${vers[@]}"}"; do
+      case "$v" in grafonnet-v[0-9]*) keep+=("$v") ;; esac
+    done
+    vers=("${keep[@]+"${keep[@]}"}")
     require_versions "${vers[@]+"${vers[@]}"}"
     pkgs=(); for v in "${vers[@]}"; do pkgs+=("${base}/gen/${v}"); done
     # newest grafonnet-vX by the numeric suffix
