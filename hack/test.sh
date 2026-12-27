@@ -4,7 +4,8 @@
 #
 # Checks that imports which resolve in a jb vendor tree also resolve across JOI
 # images. Needs jq, jb, jsonnet and network access to GitHub; GITHUB_TOKEN is
-# optional and only lifts the API rate limit.
+# optional and only lifts the API rate limit. The build-args case for the
+# grafonnet latest alias runs against a curl stub and needs only jq.
 #
 #   hack/test.sh
 set -euo pipefail
@@ -98,6 +99,33 @@ conc="$(awk '/^concurrency:/{on=1; next} on && /^[^ ]/{exit} on' "$wf")"
 if grep -Eq '^ +queue: max$' <<<"$conc" && ! grep -Eq 'cancel-in-progress: *true' <<<"$conc"; then
   pass "workflow: pending runs queue (queue: max) and none is cancelled"
 else fail "workflow: pending runs queue (queue: max) and none is cancelled"; fi
+
+# Build args: grafonnet ships its own gen/grafonnet-latest beside the numbered
+# releases. The synthesized alias must import the newest numbered release, and
+# jb must not install upstream's alias package. A curl stub serves the tree and
+# fails for every other URL, so the case needs only jq.
+grafonnet_case() (
+  mkdir -p "$tmp/stub"
+  cat >"$tmp/stub/curl" <<'STUB'
+#!/usr/bin/env bash
+case "${*: -1}" in
+  https://api.github.com/repos/grafana/grafonnet/git/trees/*)
+    printf '%s\n' gen/docs/main.libsonnet \
+      gen/grafonnet-latest/jsonnetfile.json gen/grafonnet-latest/main.libsonnet \
+      gen/grafonnet-v9.5.0/main.libsonnet gen/grafonnet-v10.0.0/main.libsonnet \
+      gen/grafonnet-v13.0.0/main.libsonnet | jq -Rn '{truncated: false, tree: [inputs | {path: .}]}' ;;
+  *) exit 22 ;;
+esac
+STUB
+  chmod +x "$tmp/stub/curl"
+  out="$(PATH="$tmp/stub:$PATH" "$here/build-args.sh" \
+    <<<'{"name":"grafonnet","org":"grafana","repo":"grafonnet","sha":"9a6e669","kind":"grafonnet-gen"}')" || return 1
+  gen=github.com/grafana/grafonnet/gen
+  grep -qxF "LATEST_TARGET=$gen/grafonnet-v13.0.0/main.libsonnet" <<<"$out" || return 1
+  grep -qxF "JB_PKGS=$gen/grafonnet-v9.5.0 $gen/grafonnet-v10.0.0 $gen/grafonnet-v13.0.0" <<<"$out" || return 1
+)
+if grafonnet_case; then pass "build-args: grafonnet latest alias imports the newest grafonnet-vX"
+else fail "build-args: grafonnet latest alias imports the newest grafonnet-vX"; fi
 
 # Images: stage docsonnet and cert-manager-libsonnet exactly as their images
 # publish them into one root, the way the jaas chart mounts several libraries,
