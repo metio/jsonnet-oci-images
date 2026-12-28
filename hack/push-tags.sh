@@ -2,9 +2,11 @@
 # SPDX-FileCopyrightText: The jsonnet-oci-images Authors
 # SPDX-License-Identifier: 0BSD
 #
-# Print the tags a build pushes, one per line: <image>:latest always, and
+# Print the tags a build publishes, one per line in the order to apply them:
 # <image>:<date> only while ghcr.io does not hold that tag yet, so the dated
-# tag keeps naming the day's first build of a library and is never re-pointed.
+# tag keeps naming the day's first build of a library and is never re-pointed,
+# then <image>:latest always. :latest is last because hack/changed.sh reads its
+# revision label as proof that the whole build succeeded.
 # Any lookup error fails the script; an error never counts as an absent tag.
 # GHCR_USER and GHCR_TOKEN authenticate the lookup as the push does.
 #
@@ -63,12 +65,12 @@ push_tags() { # image date
   [[ "$image" =~ ^ghcr\.io/metio/joi-[a-z0-9][a-z0-9._-]*$ ]] || { echo "push-tags: bad image '$image'" >&2; return 2; }
   [[ "$date" =~ ^[0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?$ ]] || { echo "push-tags: bad date '$date'" >&2; return 2; }
   state="$(tag_state "${image#ghcr.io/}" "$date")" || return 1
-  echo "$image:latest"
   if [ "$state" = absent ]; then
     echo "$image:$date"
   else
     echo "::notice::$image:$date already names the day's first build and stays where it is" >&2
   fi
+  echo "$image:latest"
 }
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi

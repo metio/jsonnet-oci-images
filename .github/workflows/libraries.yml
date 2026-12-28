@@ -177,12 +177,14 @@ jobs:
           tags="$(hack/push-tags.sh "$IMAGE" "$DATE")"
           { echo 'list<<TAGS_EOF'; echo "$tags"; echo 'TAGS_EOF'; } >> "$GITHUB_OUTPUT"
       - id: push
-        name: Build and push (:latest + dated calver tag)
+        name: Build and push by digest, without a tag
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
           file: ./Containerfile
-          push: true
+          # No tag may move before the image is signed; the last step applies them.
+          # buildkit refuses push-by-digest together with a tagged name.
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           # Keep attestations off on the push too (the verify step already does):
           # a provenance/SBOM attestation adds an extra manifest entry to the
           # pushed index, which would defeat the single-layer guarantee the verify
@@ -197,11 +199,6 @@ jobs:
           # needs no QEMU and each per-arch manifest shares the same single
           # data layer.
           platforms: linux/amd64,linux/arm64,linux/arm/v7,linux/ppc64le,linux/riscv64,linux/s390x
-          # :latest is the moving tag (auto-updates on every upstream change);
-          # the dated tag is an immutable snapshot users can pin to. The tags
-          # step adds it only while ghcr.io does not hold it, so a later build on
-          # the same day moves :latest alone and never re-points the dated tag.
-          tags: ${{ steps.tags.outputs.list }}
           build-args: |
             JB_PKGS=${{ env.JB_PKGS }}
             COPY_PATH=${{ env.COPY_PATH }}
@@ -216,3 +213,21 @@ jobs:
         run: cosign sign --yes "${IMAGE}@${STEPS_PUSH_OUTPUTS_DIGEST}"
         env:
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
+      # :latest is the moving tag (auto-updates on every upstream change); the
+      # dated tag is an immutable snapshot users can pin to. The tags step lists
+      # it only while ghcr.io does not hold it, so a later build on the same day
+      # moves :latest alone and never re-points the dated tag. :latest comes last:
+      # a cell that fails anywhere leaves it, and the revision label
+      # hack/changed.sh reads, on the old image, so the next run retries.
+      - name: Point the tags at the signed image
+        env:
+          TAGS: ${{ steps.tags.outputs.list }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          # buildx returns a single source index byte for byte; a rewritten index
+          # would have another digest and leave the tags on an unsigned image.
+          got="sha256:$(printf %s "$(docker buildx imagetools create --dry-run "$IMAGE@$DIGEST")" | sha256sum | cut -d' ' -f1)"
+          [ "$got" = "$DIGEST" ] || { echo "::error::retagging would change $DIGEST to $got"; exit 1; }
+          while IFS= read -r tag; do
+            docker buildx imagetools create -t "$tag" "$IMAGE@$DIGEST" </dev/null
+          done <<<"$TAGS"
