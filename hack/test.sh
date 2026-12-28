@@ -76,8 +76,8 @@ tags_check() { # description args...
 img=ghcr.io/metio/joi-a-b
 unknown='{"errors":[{"code":"MANIFEST_UNKNOWN"}]}'
 tags_check "a present dated tag is not re-pointed" "$img:latest" "$img" 2026.12.23 200 200 '{}'
-tags_check "an absent dated tag (MANIFEST_UNKNOWN) is pushed" "$img:latest"$'\n'"$img:2026.12.23" "$img" 2026.12.23 200 404 "$unknown"
-tags_check "an absent dated tag (NAME_UNKNOWN) is pushed" "$img:latest"$'\n'"$img:2026.12.23" "$img" 2026.12.23 200 404 '{"errors":[{"code":"NAME_UNKNOWN"}]}'
+tags_check "an absent dated tag (MANIFEST_UNKNOWN) is pushed" "$img:2026.12.23"$'\n'"$img:latest" "$img" 2026.12.23 200 404 "$unknown"
+tags_check "an absent dated tag (NAME_UNKNOWN) is pushed" "$img:2026.12.23"$'\n'"$img:latest" "$img" 2026.12.23 200 404 '{"errors":[{"code":"NAME_UNKNOWN"}]}'
 tags_check "a refused token fails" FAIL "$img" 2026.12.23 403 404 "$unknown"
 tags_check "a 401 manifest answer fails" FAIL "$img" 2026.12.23 200 401 '{}'
 tags_check "a 500 manifest answer fails" FAIL "$img" 2026.12.23 200 500 '{}'
@@ -87,14 +87,22 @@ tags_check "an image with a slash is refused" FAIL ghcr.io/metio/joi-a/b 2026.12
 tags_check "a foreign registry is refused" FAIL docker.io/x/y 2026.12.23 '' '' ''
 tags_check "an ISO date is refused" FAIL "$img" 2026-12-23 '' '' ''
 
-# Workflow: the push takes its tags from hack/push-tags.sh, and runs queue
-# instead of cancelling one another.
+# Workflow: a cell pushes by digest, signs, and only then points the tags from
+# hack/push-tags.sh at the image, so a cell that fails before its end leaves
+# :latest, and the revision label hack/changed.sh reads, on the old image. Runs
+# queue instead of cancelling one another.
 wf="$here/../.github/workflows/libraries.yml"
+line_of() { grep -nE "^[^#]*$1" "$wf" | head -n 1 | cut -d: -f1; }
+sign="$(line_of 'cosign sign ')" || sign=
+retag="$(line_of 'imagetools create -t ')" || retag=
 # shellcheck disable=SC2016 # the patterns are literal workflow expressions
-if grep -q 'hack/push-tags.sh' "$wf" && grep -q 'tags: \${{ steps.tags.outputs.list }}' "$wf" \
-  && ! grep -q 'IMAGE }}:\${{ needs.discover.outputs.date }}' "$wf"; then
-  pass "workflow: the push step takes its tags from hack/push-tags.sh"
-else fail "workflow: the push step takes its tags from hack/push-tags.sh"; fi
+if grep -q 'hack/push-tags.sh' "$wf" && grep -q 'push-by-digest=true' "$wf" \
+  && ! grep -q ' tags: \${{ steps.tags.outputs.list }}' "$wf" \
+  && grep -q 'TAGS: \${{ steps.tags.outputs.list }}' "$wf" \
+  && ! grep -q 'IMAGE }}:\${{ needs.discover.outputs.date }}' "$wf" \
+  && [ -n "$sign" ] && [ -n "$retag" ] && [ "$sign" -lt "$retag" ]; then
+  pass "workflow: a build is pushed by digest, signed, and only then tagged"
+else fail "workflow: a build is pushed by digest, signed, and only then tagged"; fi
 conc="$(awk '/^concurrency:/{on=1; next} on && /^[^ ]/{exit} on' "$wf")"
 if grep -Eq '^ +queue: max$' <<<"$conc" && ! grep -Eq 'cancel-in-progress: *true' <<<"$conc"; then
   pass "workflow: pending runs queue (queue: max) and none is cancelled"
