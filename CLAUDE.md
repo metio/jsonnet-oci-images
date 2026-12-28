@@ -64,25 +64,26 @@ pipeline:
   `build-args.sh` + `vendor.sh` into one root and evaluates their imports with
   `jsonnet`; also checks discovery's import scan against a stubbed fetcher,
   the decision and label parsing of `hack/changed.sh` and the tag choice of
-  `hack/push-tags.sh` against a stubbed ghcr.io, and that `libraries.yml` wires
-  the tags in and queues its runs with `queue: max`; and runs `hack/test-discover.sh`,
-  the discovery cases against a fake GitHub (a `curl` stub on `PATH`; bash and
+  `hack/push-tags.sh` against a stubbed ghcr.io, and that `libraries.yml` pushes
+  by digest, signs and only then tags, and queues its runs with
+  `queue: max`; and runs `hack/test-discover.sh`, the discovery cases against a fake GitHub (a `curl` stub on `PATH`; bash and
   `jq` only).
-- `hack/push-tags.sh` — prints the tags a build pushes: `:latest` always, the
-  dated tag only while ghcr.io does not hold it yet. A lookup error fails the
-  cell; it never counts as absent, so a dated tag is never re-pointed.
+- `hack/push-tags.sh` — prints the tags a build publishes, in the order they are
+  applied: the dated tag only while ghcr.io does not hold it yet, then `:latest`
+  always. A lookup error fails the cell; it never counts as absent, so a dated tag is never re-pointed.
 - `hack/gen-readme.sh` — regenerates `LIBRARIES.md` from the manifest.
 - `.github/workflows/libraries.yml` — the **only** workflow. Runs daily: refresh
   the manifest, rebuild **only** the libraries whose published image lacks
-  their SHA, enforce the single-layer gate, push `:latest` + a dated tag (only
-  while that tag is absent), cosign-sign.
+  their SHA, enforce the single-layer gate, push by digest, cosign-sign, then
+  point a dated tag (only while that tag is absent) and `:latest` at the image.
 
 **The SHA in the manifest IS the change detector.** When upstream pushes a
 commit, `discover.sh` records the new SHA, and `hack/changed.sh` rebuilds every
 library whose published `:latest` image does not carry that SHA as its
 `org.opencontainers.image.revision` label. Comparing against ghcr.io rather than
 the committed manifest retries a library whose last build failed on the next
-run; a lookup that fails counts as changed. A library whose build keeps failing
+run; a lookup that fails counts as changed. Moving `:latest` is a build cell's
+last action, so the label proves that it succeeded. A library that keeps failing
 stays in `libraries.json` and the joi chart and shows as a red cell every day
 until it builds or is removed by hand; a change to an image's content that
 leaves the upstream SHA alone (`hack/legacy-imports.json`, `build-args.sh`)
@@ -129,7 +130,8 @@ ghcr.io), `id-token: write` (cosign keyless).
   a library's dated tag is pushed only by its first build of that day).
 - **`build` job** (matrix over the changed libraries, `fail-fast: false`,
   bounded `max-parallel`, gated on `discover.any == 'true'`) — computes build
-  args via `hack/build-args.sh`, builds, **validates**, then pushes and signs.
+  args via `hack/build-args.sh`, builds, **validates**, pushes by digest, signs, and
+  points the tags at the signed image, `:latest` last.
 
 ## Validation layers
 
@@ -197,6 +199,8 @@ manifest has exactly one layer (see **Local builds**).
   both tags point at the same multi-arch index. Users pin `:latest` for
   auto-update, a dated tag for reproducibility, or a digest for absolute
   immutability.
+- **Tags move only after signing, `:latest` last.** A tag on the push step would
+  leave a cell that fails at signing with a new `:latest`, never retried.
 
 ## Build args (passed by the workflow per library)
 

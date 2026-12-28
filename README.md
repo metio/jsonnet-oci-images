@@ -117,11 +117,13 @@ There are no per-library files and no version numbers to maintain:
 - **`.github/workflows/libraries.yml`** — runs daily: refreshes the manifest and
   **rebuilds only the libraries whose published image lacks the upstream SHA**
   (or all, on demand), so a failed build is retried on the next run.
-  Each build is verified to be a single layer before it is pushed and signed.
+  Each build is verified to be a single layer before it is pushed,
+  signed and only then tagged, so a failed build leaves `:latest` as it was.
 
 A new upstream commit moves the SHA → the published image no longer carries it
-→ that one image rebuilds, and keeps being retried daily until a build succeeds. A brand-new jsonnet-libs repo is discovered automatically. No tags, no
-manual version bumps, and **no Renovate for library versions** — the SHA-based
+→ that one image rebuilds, and keeps being retried daily until a build succeeds.
+A brand-new jsonnet-libs repo is discovered automatically. No tags, no manual
+version bumps, and **no Renovate for library versions** — the SHA-based
 detection makes it unnecessary. (Renovate, via the org-wide
 [`metio/renovate-config`](https://github.com/metio/renovate-config) preset this
 repo's `renovate.json` extends, still keeps the repo's own infrastructure fresh:

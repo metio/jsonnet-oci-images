@@ -182,8 +182,7 @@ jobs:
         with:
           context: .
           file: ./Containerfile
-          # No tag may move before the image is signed; the last step applies them.
-          # buildkit refuses push-by-digest together with a tagged name.
+          # Untagged until signed; buildkit refuses push-by-digest with a tagged name.
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           # Keep attestations off on the push too (the verify step already does):
           # a provenance/SBOM attestation adds an extra manifest entry to the
@@ -215,9 +214,8 @@ jobs:
           STEPS_PUSH_OUTPUTS_DIGEST: ${{ steps.push.outputs.digest }}
       # :latest is the moving tag (auto-updates on every upstream change); the
       # dated tag is an immutable snapshot users can pin to. The tags step lists
-      # it only while ghcr.io does not hold it, so a later build on the same day
-      # moves :latest alone and never re-points the dated tag. :latest comes last:
-      # a cell that fails anywhere leaves it, and the revision label
+      # it only while ghcr.io does not hold it, so it is never re-pointed. :latest
+      # comes last: a cell that fails anywhere leaves it, and the revision label
       # hack/changed.sh reads, on the old image, so the next run retries.
       - name: Point the tags at the signed image
         env:
