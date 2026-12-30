@@ -6,8 +6,8 @@
 # The build pipeline (libraries.yml) only runs on cron/dispatch, so without this
 # a PR carried no status at all. Kept deliberately small: lint the one generic
 # Containerfile (hadolint) and the workflows (actionlint, which also shellchecks
-# the run: blocks), and check with hack/test.sh that imports resolving in a jb
-# vendor tree also resolve across the images. The tools come from the
+# the run: blocks), and in the merge queue check with hack/test.sh that imports
+# resolving in a jb vendor tree also resolve across the images. The tools come from the
 # metio/toolchains groups and packages the .breto.edn names, so a local run and
 # CI agree. A single all-green aggregate
 # is the only check to mark required in branch protection.
@@ -47,6 +47,10 @@ jobs:
         run: breto run ci-lint
   test:
     name: Cross-image imports
+    # Runs once per change, in the merge queue. On a pull request this job is
+    # skipped, which Verify counts as passed, because the full local gate runs
+    # before a push.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
