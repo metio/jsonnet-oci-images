@@ -95,15 +95,17 @@ unrelated.)
 ## CI — the build pipeline plus a small PR gate
 
 `libraries.yml` is the build/release pipeline (below). A second, deliberately
-tiny `verify.yml` runs on `pull_request` only and exists so PRs — notably
+tiny `verify.yml` runs on `pull_request` and `merge_group` and exists so PRs — notably
 Renovate's base-image and GitHub-Actions bumps, plus any Containerfile change —
 carry a green status that branch protection / auto-merge can require (the build
 pipeline only runs on cron/dispatch, so without this a PR had no check at all).
 It lints the one generic `Containerfile` with **hadolint** (config in
 `.hadolint.yaml`: `failure-threshold: warning`, `DL3007` ignored because the
 `golang:latest` base is Renovate-digest-pinned) and the workflows with
-**actionlint** (which also shellchecks the `run:` blocks), behind a single
-`all-green` aggregate that is the only check to mark required. This keeps
+**actionlint** (which also shellchecks the `run:` blocks), and
+runs `hack/test.sh` only in the merge group, so the tests run once per change;
+on a pull request that job is skipped, which counts as passed. A single
+`all-green` aggregate is the only check to mark required. This keeps
 Containerfile-only and workflow-only PRs auto-mergeable with zero manual work.
 `.github/actionlint.yaml` ignores actionlint's `unexpected key "queue"` error
 in `libraries.yml` only, until actionlint knows `concurrency.queue`.
@@ -135,8 +137,9 @@ ghcr.io), `id-token: write` (cosign keyless).
 
 ## Validation layers
 
-The PR gate (`verify.yml`) runs hadolint, `breto run ci-lint` and
-`hack/test.sh`, which checks that imports resolving in a jb vendor tree also
+The PR gate (`verify.yml`) runs hadolint and `breto run ci-lint`, and in the
+merge group also `hack/test.sh`; run all three locally before a push.
+`hack/test.sh` checks that imports resolving in a jb vendor tree also
 resolve across the staged image trees (`jb`, `jsonnet`, `jq` and network access
 to GitHub; `GITHUB_TOKEN` optional), plus offline cases against
 stubbed registry answers for `hack/changed.sh` (an outdated, equal, missing or
